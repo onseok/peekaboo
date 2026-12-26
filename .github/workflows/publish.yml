@@ -1,0 +1,52 @@
+name: Publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'verify: build and sign only. stage: upload and close. release: upload, close and release.'
+        required: true
+        default: verify
+        type: choice
+        options:
+          - verify
+          - stage
+          - release
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: macos-latest
+    # The signing key and the Portal token live in this environment.
+    # It only runs from main, and a maintainer has to approve each run.
+    environment: maven-central
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: 17
+          distribution: zulu
+          cache: gradle
+
+      - name: Run Gradle
+        env:
+          MODE: ${{ inputs.mode }}
+          OSSRH_USERNAME: ${{ secrets.OSSRH_USERNAME }}
+          OSSRH_PASSWORD: ${{ secrets.OSSRH_PASSWORD }}
+          OSSRH_GPG_SECRET_KEY: ${{ secrets.OSSRH_GPG_SECRET_KEY }}
+          OSSRH_GPG_SECRET_KEY_PASSWORD: ${{ secrets.OSSRH_GPG_SECRET_KEY_PASSWORD }}
+        run: |
+          case "$MODE" in
+            verify) ./gradlew publishToMavenLocal ;;
+            stage) ./gradlew publishToSonatype closeSonatypeStagingRepository ;;
+            release) ./gradlew publishToSonatype closeAndReleaseSonatypeStagingRepository ;;
+            *) echo "Unknown mode: $MODE"; exit 1 ;;
+          esac
