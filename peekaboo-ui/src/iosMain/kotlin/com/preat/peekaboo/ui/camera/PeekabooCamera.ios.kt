@@ -103,6 +103,7 @@ import platform.UIKit.UIGraphicsBeginImageContextWithOptions
 import platform.UIKit.UIGraphicsEndImageContext
 import platform.UIKit.UIGraphicsGetImageFromCurrentImageContext
 import platform.UIKit.UIImage
+import platform.UIKit.UIImageJPEGRepresentation
 import platform.UIKit.UIImageOrientation
 import platform.UIKit.UIImagePNGRepresentation
 import platform.UIKit.UIView
@@ -765,33 +766,30 @@ class PhotoCaptureDelegate(
         didFinishProcessingPhoto: AVCapturePhoto,
         error: NSError?,
     ) {
-        val photoData = didFinishProcessingPhoto.fileDataRepresentation()
-        if (photoData != null) {
-            var uiImage = UIImage(photoData)
-            if (uiImage.imageOrientation != UIImageOrientation.UIImageOrientationUp) {
-                UIGraphicsBeginImageContextWithOptions(
-                    uiImage.size,
-                    false,
-                    uiImage.scale,
-                )
-                uiImage.drawInRect(
-                    CGRectMake(
-                        x = 0.0,
-                        y = 0.0,
-                        width = uiImage.size.useContents { width },
-                        height = uiImage.size.useContents { height },
-                    ),
-                )
-                val normalizedImage = UIGraphicsGetImageFromCurrentImageContext()
-                UIGraphicsEndImageContext()
-                uiImage = normalizedImage!!
-            }
-            val imageData = UIImagePNGRepresentation(uiImage)
-            val byteArray: ByteArray? = imageData?.toByteArray()
-            onCapture(byteArray)
-        }
+        onCapture(didFinishProcessingPhoto.fileDataRepresentation()?.toUprightJpeg())
         onCaptureEnd()
     }
+}
+
+private const val JPEG_QUALITY = 0.95
+
+@OptIn(ExperimentalForeignApi::class)
+private fun NSData.toUprightJpeg(): ByteArray? {
+    val image = UIImage(this)
+    if (image.imageOrientation == UIImageOrientation.UIImageOrientationUp) return toByteArray()
+
+    UIGraphicsBeginImageContextWithOptions(image.size, true, image.scale)
+    image.drawInRect(
+        CGRectMake(
+            x = 0.0,
+            y = 0.0,
+            width = image.size.useContents { width },
+            height = image.size.useContents { height },
+        ),
+    )
+    val uprightImage = UIGraphicsGetImageFromCurrentImageContext()
+    UIGraphicsEndImageContext()
+    return uprightImage?.let { UIImageJPEGRepresentation(it, JPEG_QUALITY) }?.toByteArray()
 }
 
 @OptIn(ExperimentalForeignApi::class)
