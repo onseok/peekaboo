@@ -37,6 +37,7 @@ import kotlinx.cinterop.CValue
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCAction
 import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.autoreleasepool
 import kotlinx.cinterop.useContents
 import kotlinx.cinterop.usePinned
 import platform.AVFoundation.AVAuthorizationStatusAuthorized
@@ -77,25 +78,23 @@ import platform.AVFoundation.authorizationStatusForMediaType
 import platform.AVFoundation.fileDataRepresentation
 import platform.AVFoundation.position
 import platform.AVFoundation.requestAccessForMediaType
+import platform.CoreFoundation.CFRetain
+import platform.CoreGraphics.CGColorSpaceCreateDeviceRGB
 import platform.CoreGraphics.CGRect
 import platform.CoreGraphics.CGRectMake
 import platform.CoreImage.CIContext
 import platform.CoreImage.CIImage
-import platform.CoreImage.createCGImage
+import platform.CoreImage.JPEGRepresentationOfImage
 import platform.CoreMedia.CMSampleBufferGetImageBuffer
 import platform.CoreMedia.CMSampleBufferRef
 import platform.CoreMedia.kCMPixelFormat_32BGRA
-import platform.CoreVideo.CVPixelBufferGetBaseAddress
-import platform.CoreVideo.CVPixelBufferGetDataSize
-import platform.CoreVideo.CVPixelBufferLockBaseAddress
-import platform.CoreVideo.CVPixelBufferUnlockBaseAddress
 import platform.CoreVideo.kCVPixelBufferPixelFormatTypeKey
+import platform.Foundation.CFBridgingRelease
 import platform.Foundation.NSData
 import platform.Foundation.NSError
 import platform.Foundation.NSNotification
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSSelectorFromString
-import platform.Foundation.dataWithBytes
 import platform.QuartzCore.CATransaction
 import platform.QuartzCore.kCATransactionDisableActions
 import platform.UIKit.UIDevice
@@ -596,7 +595,7 @@ private fun RealDeviceCamera(
                     videoOutput.alwaysDiscardsLateVideoFrames = true
                     videoOutput.videoSettings =
                         mapOf(
-                            kCVPixelBufferPixelFormatTypeKey to kCMPixelFormat_32BGRA,
+                            CFBridgingRelease(CFRetain(kCVPixelBufferPixelFormatTypeKey)) to kCMPixelFormat_32BGRA,
                         )
                     captureSession.addOutput(videoOutput)
                 }
@@ -728,31 +727,33 @@ class OrientationListener(
     }
 }
 
+@OptIn(ExperimentalForeignApi::class)
 class CameraFrameAnalyzerDelegate(
     private val onFrame: ((frame: ByteArray) -> Unit)?,
 ) : NSObject(), AVCaptureVideoDataOutputSampleBufferDelegateProtocol {
-    @OptIn(ExperimentalForeignApi::class)
+    private val ciContext = CIContext()
+    private val colorSpace = CGColorSpaceCreateDeviceRGB()
+
     override fun captureOutput(
         output: AVCaptureOutput,
+        @Suppress("PARAMETER_NAME_CHANGED_ON_OVERRIDE")
         didOutputSampleBuffer: CMSampleBufferRef?,
         fromConnection: AVCaptureConnection,
     ) {
         if (onFrame == null) return
 
         val pixelBuffer = CMSampleBufferGetImageBuffer(didOutputSampleBuffer) ?: return
-        val ciImage = CIImage.imageWithCVPixelBuffer(pixelBuffer)
-        val context = CIContext()
-        val cgImage = context.createCGImage(ciImage, fromRect = ciImage.extent) ?: return
-        val uiImage = UIImage(cGImage = cgImage)
-        val pngData: NSData? = UIImagePNGRepresentation(uiImage)
-
-        val bytes: ByteArray? = pngData?.toByteArray()
-        if (bytes != null) {
-            onFrame.invoke(bytes)
-        }
+        val frame =
+            autoreleasepool {
+                ciContext.JPEGRepresentationOfImage(
+                    image = CIImage.imageWithCVPixelBuffer(pixelBuffer),
+                    colorSpace = colorSpace,
+                    options = emptyMap<Any?, Any>(),
+                )?.toByteArray()
+            } ?: return
+        onFrame.invoke(frame)
     }
 }
-
 
 class PhotoCaptureDelegate(
     private val onCaptureEnd: () -> Unit,
