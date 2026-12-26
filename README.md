@@ -87,6 +87,17 @@ Here's the key-value pair you should add to your `Info.plist`:
 <string>This app uses camera for capturing photos.</string>
 ```
 
+### Android setup for `PeekabooGallery`
+`peekaboo-ui` does not declare any media permission, because apps that ship `READ_MEDIA_IMAGES` need an approved declaration on Google Play. `rememberImagePickerLauncher` and `PeekabooCamera` work without it.
+
+If you use the experimental `PeekabooGallery`, add the permissions to your own `AndroidManifest.xml`:
+```xml
+<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+<uses-permission
+    android:name="android.permission.READ_EXTERNAL_STORAGE"
+    android:maxSdkVersion="32" />
+```
+
 ### Custimizable Camera UI
 `PeekabooCamera` is a `composable` function that provides a customizable camera UI within a `Compose Multiplatform` application.
 
