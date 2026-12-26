@@ -204,6 +204,7 @@ actual fun PeekabooCamera(
         PeekabooCamera(
             state = state,
             modifier = modifier,
+            permissionDeniedContent = permissionDeniedContent,
         )
         CompatOverlay(
             modifier = Modifier.fillMaxSize(),
