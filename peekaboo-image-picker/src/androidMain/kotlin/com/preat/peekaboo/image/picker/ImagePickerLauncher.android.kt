@@ -23,6 +23,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import com.preat.peekaboo.image.picker.SelectionMode.Companion.INFINITY
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.launch
 
 @Composable
 actual fun rememberImagePickerLauncher(
@@ -67,23 +71,12 @@ private fun pickSingleImage(
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.PickVisualMedia(),
             onResult = { uri ->
-                uri?.let {
-                    PeekabooImageResizer.resizeImageAsync(
-                        context = context,
-                        coroutineScope = coroutineScope,
-                        uri = uri,
-                        width = resizeOptions.width,
-                        height = resizeOptions.height,
-                        resizeThresholdBytes = resizeOptions.resizeThresholdBytes,
-                        compressionQuality = resizeOptions.compressionQuality,
-                        filterOptions = filterOptions,
-                    ) { resizedImage ->
-                        if (resizedImage != null) {
-                            onResult(listOf(resizedImage))
+                coroutineScope.launch(Dispatchers.Main) {
+                    val image =
+                        uri?.let {
+                            PeekabooImageResizer.loadImage(context, it, resizeOptions, filterOptions)
                         }
-                    }
-                } ?: run {
-                    onResult(emptyList())
+                    onResult(listOfNotNull(image))
                 }
                 imagePickerLauncher?.markPhotoPickerInactive()
             },
@@ -123,31 +116,13 @@ private fun pickMultipleImages(
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.PickMultipleVisualMedia(maxSelection),
             onResult = { uriList ->
-                val resizedImages = mutableListOf<ByteArray>()
-                uriList.forEach { uri ->
-                    PeekabooImageResizer.resizeImageAsync(
-                        context = context,
-                        coroutineScope = coroutineScope,
-                        uri = uri,
-                        width = resizeOptions.width,
-                        height = resizeOptions.height,
-                        resizeThresholdBytes = resizeOptions.resizeThresholdBytes,
-                        compressionQuality = resizeOptions.compressionQuality,
-                        filterOptions = filterOptions,
-                    ) { resizedImage ->
-                        resizedImage?.let {
-                            resizedImages.add(it)
-                            if (resizedImages.size == uriList.size) {
-                                onResult(resizedImages)
-                            }
-                        }
-                    }
+                coroutineScope.launch(Dispatchers.Main) {
+                    val images =
+                        uriList.map { uri ->
+                            async { PeekabooImageResizer.loadImage(context, uri, resizeOptions, filterOptions) }
+                        }.awaitAll()
+                    onResult(images.filterNotNull())
                 }
-
-                if (uriList.isEmpty()) {
-                    onResult(emptyList())
-                }
-
                 imagePickerLauncher?.markPhotoPickerInactive()
             },
         )

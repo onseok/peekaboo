@@ -27,47 +27,45 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.annotation.FloatRange
 import androidx.exifinterface.media.ExifInterface
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 
 internal object PeekabooImageResizer {
-    internal fun resizeImageAsync(
+    /** Returns null when the image cannot be read or decoded. */
+    internal suspend fun loadImage(
         context: Context,
-        coroutineScope: CoroutineScope,
         uri: Uri,
-        width: Int,
-        height: Int,
-        resizeThresholdBytes: Long,
-        @FloatRange(from = 0.0, to = 1.0)
-        compressionQuality: Double,
+        resizeOptions: ResizeOptions,
         filterOptions: FilterOptions,
-        onResult: (ByteArray?) -> Unit,
-    ) {
-        coroutineScope.launch(Dispatchers.Default) {
-            if (getImageSize(context, uri) > resizeThresholdBytes) {
-                val byteArray = resizeImage(context, uri, width, height, compressionQuality, filterOptions)
-                withContext(Dispatchers.Main) {
-                    onResult(byteArray)
+    ): ByteArray? =
+        withContext(Dispatchers.Default) {
+            try {
+                if (getImageSize(context, uri) > resizeOptions.resizeThresholdBytes) {
+                    resizeImage(
+                        context,
+                        uri,
+                        resizeOptions.width,
+                        resizeOptions.height,
+                        resizeOptions.compressionQuality,
+                        filterOptions,
+                    )
+                } else {
+                    getOriginalImageByteArray(context, uri)
                 }
-            } else {
-                withContext(Dispatchers.Main) {
-                    onResult(getOriginalImageByteArray(context, uri))
-                }
+            } catch (_: IOException) {
+                null
             }
         }
-    }
 
     private fun getImageSize(
         context: Context,
         uri: Uri,
     ): Int =
         context.contentResolver.query(uri, null, null, null, null).use { cursor ->
-            val sizeIndex = cursor?.getColumnIndex(OpenableColumns.SIZE)
-            cursor?.moveToFirst()
-            sizeIndex?.let { cursor.getInt(it) } ?: 0
+            val sizeIndex = cursor?.getColumnIndex(OpenableColumns.SIZE) ?: -1
+            if (cursor != null && sizeIndex >= 0 && cursor.moveToFirst()) cursor.getInt(sizeIndex) else 0
         }
 
     private fun getOriginalImageByteArray(
@@ -75,7 +73,7 @@ internal object PeekabooImageResizer {
         uri: Uri,
     ): ByteArray? {
         return context.contentResolver.openInputStream(uri)?.use { inputStream ->
-            val bitmap = BitmapFactory.decodeStream(inputStream)
+            val bitmap = BitmapFactory.decodeStream(inputStream) ?: return null
             val rotatedBitmap = rotateImageIfRequired(context, bitmap, uri)
 
             ByteArrayOutputStream().apply {
