@@ -41,6 +41,7 @@ import platform.PhotosUI.PHPickerFilter
 import platform.PhotosUI.PHPickerResult
 import platform.PhotosUI.PHPickerViewController
 import platform.PhotosUI.PHPickerViewControllerDelegateProtocol
+import platform.UIKit.UIAdaptivePresentationControllerDelegateProtocol
 import platform.UIKit.UIApplication
 import platform.UIKit.UIGraphicsBeginImageContextWithOptions
 import platform.UIKit.UIGraphicsEndImageContext
@@ -48,6 +49,8 @@ import platform.UIKit.UIGraphicsGetImageFromCurrentImageContext
 import platform.UIKit.UIImage
 import platform.UIKit.UIImageJPEGRepresentation
 import platform.UIKit.UIImageOrientation
+import platform.UIKit.UIPresentationController
+import platform.UIKit.presentationController
 import platform.darwin.NSObject
 import platform.darwin.dispatch_group_create
 import platform.darwin.dispatch_group_enter
@@ -64,7 +67,7 @@ actual fun rememberImagePickerLauncher(
     onResult: (List<ByteArray>) -> Unit,
 ): ImagePickerLauncher {
     val delegate =
-        object : NSObject(), PHPickerViewControllerDelegateProtocol {
+        object : NSObject(), PHPickerViewControllerDelegateProtocol, UIAdaptivePresentationControllerDelegateProtocol {
             override fun picker(
                 picker: PHPickerViewController,
                 didFinishPicking: List<*>,
@@ -105,6 +108,13 @@ actual fun rememberImagePickerLauncher(
                     }
                 }
             }
+
+            // Swiping the sheet down does not call didFinishPicking.
+            override fun presentationControllerDidDismiss(presentationController: UIPresentationController) {
+                scope.launch(Dispatchers.Main) {
+                    onResult(emptyList())
+                }
+            }
         }
 
     return remember {
@@ -112,6 +122,7 @@ actual fun rememberImagePickerLauncher(
             selectionMode = selectionMode,
             onLaunch = {
                 val pickerController = createPHPickerViewController(delegate, selectionMode)
+                pickerController.presentationController?.delegate = delegate
                 UIApplication.sharedApplication.keyWindow?.rootViewController?.presentViewController(
                     pickerController,
                     true,
