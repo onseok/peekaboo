@@ -48,6 +48,7 @@ import platform.AVFoundation.AVCaptureDevice
 import platform.AVFoundation.AVCaptureDeviceDiscoverySession.Companion.discoverySessionWithDeviceTypes
 import platform.AVFoundation.AVCaptureDeviceInput
 import platform.AVFoundation.AVCaptureDeviceInput.Companion.deviceInputWithDevice
+import platform.AVFoundation.AVCaptureDevicePosition
 import platform.AVFoundation.AVCaptureDevicePositionBack
 import platform.AVFoundation.AVCaptureDevicePositionFront
 import platform.AVFoundation.AVCaptureDeviceTypeBuiltInDualCamera
@@ -106,15 +107,9 @@ import platform.UIKit.UIImage
 import platform.UIKit.UIImageOrientation
 import platform.UIKit.UIImagePNGRepresentation
 import platform.UIKit.UIView
-import platform.darwin.DISPATCH_QUEUE_PRIORITY_DEFAULT
 import platform.darwin.NSObject
 import platform.darwin.dispatch_async
-import platform.darwin.dispatch_get_global_queue
 import platform.darwin.dispatch_get_main_queue
-import platform.darwin.dispatch_group_create
-import platform.darwin.dispatch_group_enter
-import platform.darwin.dispatch_group_leave
-import platform.darwin.dispatch_group_notify
 import platform.darwin.dispatch_queue_create
 import platform.posix.memcpy
 
@@ -280,10 +275,8 @@ private fun RealDeviceCamera(
     camera: AVCaptureDevice,
     modifier: Modifier,
 ) {
-    val queue =
-        remember {
-            dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT.toLong(), 0UL)
-        }
+    // Serial: startRunning must never overlap beginConfiguration/commitConfiguration.
+    val sessionQueue = remember { dispatch_queue_create("com.preat.peekaboo.camera.session", attr = null) }
     val capturePhotoOutput = remember { AVCapturePhotoOutput() }
     val videoOutput = remember { AVCaptureVideoDataOutput() }
 
@@ -340,40 +333,29 @@ private fun RealDeviceCamera(
 
     val cameraPreviewLayer =
         remember {
-            AVCaptureVideoPreviewLayer(session = captureSession)
+            AVCaptureVideoPreviewLayer(session = captureSession).apply {
+                videoGravity = AVLayerVideoGravityResizeAspectFill
+            }
         }
 
     // Update captureSession with new camera configuration whenever isFrontCamera changed.
     LaunchedEffect(state.cameraMode) {
-        val dispatchGroup = dispatch_group_create()
-        captureSession.beginConfiguration()
-        captureSession.inputs.forEach { captureSession.removeInput(it as AVCaptureInput) }
-
-        val newCamera =
-            discoverySessionWithDeviceTypes(
-                deviceTypes,
-                AVMediaTypeVideo,
-                if (state.cameraMode == CameraMode.Front) AVCaptureDevicePositionFront else AVCaptureDevicePositionBack,
-            ).devices.firstOrNull() as? AVCaptureDevice
-
-        newCamera?.let {
-            val newInput =
-                AVCaptureDeviceInput.deviceInputWithDevice(it, error = null) as AVCaptureDeviceInput
-            if (captureSession.canAddInput(newInput)) {
-                captureSession.addInput(newInput)
+        val position =
+            if (state.cameraMode == CameraMode.Front) AVCaptureDevicePositionFront else AVCaptureDevicePositionBack
+        dispatch_async(sessionQueue) {
+            captureSession.switchCamera(position)
+            if (!captureSession.running) captureSession.startRunning()
+            dispatch_async(dispatch_get_main_queue()) {
+                state.onCameraReady()
             }
         }
+    }
 
-        captureSession.commitConfiguration()
-
-        dispatch_group_enter(dispatchGroup)
-        dispatch_async(queue) {
-            captureSession.startRunning()
-            dispatch_group_leave(dispatchGroup)
-        }
-
-        dispatch_group_notify(dispatchGroup, dispatch_get_main_queue()) {
-            state.onCameraReady()
+    DisposableEffect(captureSession) {
+        onDispose {
+            dispatch_async(sessionQueue) {
+                captureSession.stopRunning()
+            }
         }
     }
 
@@ -401,21 +383,25 @@ private fun RealDeviceCamera(
 
     UIKitView(
         modifier = modifier,
-        factory = {
-            val dispatchGroup = dispatch_group_create()
-            val cameraContainer = CameraPreviewView(cameraPreviewLayer)
-            cameraPreviewLayer.videoGravity = AVLayerVideoGravityResizeAspectFill
-            dispatch_group_enter(dispatchGroup)
-            dispatch_async(queue) {
-                captureSession.startRunning()
-                dispatch_group_leave(dispatchGroup)
-            }
-            dispatch_group_notify(dispatchGroup, dispatch_get_main_queue()) {
-                state.onCameraReady()
-            }
-            cameraContainer
-        },
+        factory = { CameraPreviewView(cameraPreviewLayer) },
     )
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun AVCaptureSession.switchCamera(position: AVCaptureDevicePosition) {
+    beginConfiguration()
+    inputs.forEach { removeInput(it as AVCaptureInput) }
+    val camera =
+        discoverySessionWithDeviceTypes(
+            deviceTypes,
+            AVMediaTypeVideo,
+            position,
+        ).devices.firstOrNull() as? AVCaptureDevice
+    val input = camera?.let { deviceInputWithDevice(it, error = null) }
+    if (input != null && canAddInput(input)) {
+        addInput(input)
+    }
+    commitConfiguration()
 }
 
 @OptIn(ExperimentalForeignApi::class)
