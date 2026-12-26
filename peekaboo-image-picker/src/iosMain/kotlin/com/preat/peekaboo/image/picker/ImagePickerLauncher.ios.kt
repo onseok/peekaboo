@@ -18,7 +18,6 @@ package com.preat.peekaboo.image.picker
 import androidx.annotation.FloatRange
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.CValue
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.refTo
@@ -26,7 +25,6 @@ import kotlinx.cinterop.useContents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import platform.CoreGraphics.CGPointMake
 import platform.CoreGraphics.CGRectMake
 import platform.CoreGraphics.CGSize
@@ -44,7 +42,6 @@ import platform.PhotosUI.PHPickerResult
 import platform.PhotosUI.PHPickerViewController
 import platform.PhotosUI.PHPickerViewControllerDelegateProtocol
 import platform.UIKit.UIApplication
-import platform.UIKit.UIGraphicsBeginImageContext
 import platform.UIKit.UIGraphicsBeginImageContextWithOptions
 import platform.UIKit.UIGraphicsEndImageContext
 import platform.UIKit.UIGraphicsGetImageFromCurrentImageContext
@@ -136,12 +133,13 @@ private fun UIImage.toByteArray(compressionQuality: Double): ByteArray {
         memcpy(this.refTo(0), jpegData.bytes, jpegData.length)
     }
 }
-@OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
+
+@OptIn(ExperimentalForeignApi::class)
 private fun UIImage.fixImageOrientation(): UIImage {
     if (this.imageOrientation == UIImageOrientation.UIImageOrientationUp) return this
 
-    UIGraphicsBeginImageContext(size = this.size)
-    this.drawAtPoint(CGPointMake(0.0, 0.0))
+    UIGraphicsBeginImageContextWithOptions(size, false, scale)
+    drawAtPoint(CGPointMake(0.0, 0.0))
     val fixedImage = UIGraphicsGetImageFromCurrentImageContext()
     UIGraphicsEndImageContext()
     return fixedImage ?: this
@@ -156,7 +154,7 @@ private fun UIImage.fitInto(
     compressionQuality: Double,
     filterOptions: FilterOptions,
 ): UIImage {
-    val fixedImage = runBlocking { this@fitInto.fixImageOrientation() }
+    val fixedImage = fixImageOrientation()
     val imageData = fixedImage.toByteArray(compressionQuality)
     if (imageData.size > resizeThresholdBytes) {
         val originalWidth = fixedImage.size.useContents { width }
@@ -185,7 +183,8 @@ private fun UIImage.fitInto(
 
 @OptIn(ExperimentalForeignApi::class)
 private fun UIImage.resize(targetSize: CValue<CGSize>): UIImage {
-    UIGraphicsBeginImageContextWithOptions(targetSize, false, 0.0)
+    // ResizeOptions is in pixels; a scale of 0.0 would multiply it by the screen scale.
+    UIGraphicsBeginImageContextWithOptions(targetSize, false, 1.0)
     this.drawInRect(
         CGRectMake(
             0.0,
