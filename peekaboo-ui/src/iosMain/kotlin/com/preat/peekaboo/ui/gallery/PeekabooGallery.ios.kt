@@ -29,11 +29,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Card
 import androidx.compose.material.ExperimentalMaterialApi
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,16 +43,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import kotlinx.cinterop.CValue
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.autoreleasepool
 import kotlinx.cinterop.refTo
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.skia.Image
 import platform.CoreGraphics.CGSize
@@ -63,6 +57,7 @@ import platform.Photos.PHAsset
 import platform.Photos.PHAssetMediaTypeImage
 import platform.Photos.PHAuthorizationStatusAuthorized
 import platform.Photos.PHFetchOptions
+import platform.Photos.PHFetchResult
 import platform.Photos.PHImageContentModeAspectFill
 import platform.Photos.PHImageManager
 import platform.Photos.PHImageRequestOptions
@@ -84,20 +79,16 @@ actual fun PeekabooGallery(
     permissionDeniedContent: @Composable () -> Unit,
     onImageSelected: (ByteArray?) -> Unit,
 ) {
-    val imageFlow = remember { MutableSharedFlow<List<UIImage>>(replay = 1) }
-    val images by imageFlow.collectAsState(initial = emptyList())
-    var isLoading by remember { mutableStateOf(true) }
+    val coroutineScope = rememberCoroutineScope()
 
     Box(modifier = modifier.background(backgroundColor)) {
         if (checkPhotoLibraryAuthorization()) {
-            LaunchedEffect(Unit) {
-                fetchImagesFromGalleryAsFlow().collectLatest { fetchedImages ->
-                    imageFlow.emit(fetchedImages)
-                    isLoading = false
-                }
+            val assets by produceState<PHFetchResult?>(initialValue = null) {
+                value = withContext(Dispatchers.IO) { fetchImageAssets() }
             }
+            val photos = assets
 
-            if (isLoading) {
+            if (photos == null) {
                 progressIndicator()
             } else {
                 LazyVerticalGrid(
@@ -108,19 +99,24 @@ actual fun PeekabooGallery(
                     verticalArrangement = Arrangement.spacedBy(state.itemSpacing.dp),
                 ) {
                     item(span = { GridItemSpan(maxLineSpan) }) { header() }
-                    items(images.size) { index ->
-                        val imageByteArray = images[index].toByteArray()
-                        imageByteArray?.toImageBitmap()?.let {
-                            Card(
-                                shape = RoundedCornerShape(state.cornerSize.dp),
-                                modifier =
-                                    Modifier
-                                        .aspectRatio(1f)
-                                        .clip(RoundedCornerShape(state.cornerSize.dp)),
-                                onClick = {
-                                    onImageSelected(imageByteArray)
-                                },
-                            ) {
+                    items(photos.count.toInt()) { index ->
+                        val asset = remember(photos, index) { photos.objectAtIndex(index.toULong()) as PHAsset }
+                        val thumbnail by produceState<ImageBitmap?>(initialValue = null, asset) {
+                            value = withContext(Dispatchers.IO) { asset.loadThumbnail()?.toImageBitmap() }
+                        }
+                        Card(
+                            shape = RoundedCornerShape(state.cornerSize.dp),
+                            modifier =
+                                Modifier
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(state.cornerSize.dp)),
+                            onClick = {
+                                coroutineScope.launch {
+                                    onImageSelected(withContext(Dispatchers.IO) { asset.loadOriginal() })
+                                }
+                            },
+                        ) {
+                            thumbnail?.let {
                                 Image(
                                     bitmap = it,
                                     contentDescription = null,
@@ -137,46 +133,40 @@ actual fun PeekabooGallery(
     }
 }
 
-private fun CoroutineScope.fetchImagesFromGalleryAsFlow(): Flow<List<UIImage>> =
-    flow {
-        val images = fetchImagesFromGallery()
-        emit(images)
-    }.catch {
-        emit(emptyList())
-    }.flowOn(Dispatchers.IO)
+private const val THUMBNAIL_SIZE = 384.0
 
-@OptIn(ExperimentalForeignApi::class)
-private suspend fun fetchImagesFromGallery(): List<UIImage> =
-    withContext(Dispatchers.Default) {
-        val fetchOptions =
-            PHFetchOptions().apply {
-                predicate = NSPredicate.predicateWithFormat("mediaType = %d", PHAssetMediaTypeImage)
-            }
-        val photos = PHAsset.fetchAssetsWithOptions(fetchOptions)
-        (0 until photos.count.toInt()).mapNotNull { index ->
-            val asset = photos.objectAtIndex(index.toULong()) as PHAsset
-            asset.getAssetThumbnail(CGSizeMake(asset.pixelWidth.toDouble(), asset.pixelHeight.toDouble()))
+private fun fetchImageAssets(): PHFetchResult {
+    val fetchOptions =
+        PHFetchOptions().apply {
+            predicate = NSPredicate.predicateWithFormat("mediaType = %d", PHAssetMediaTypeImage)
         }
-    }
+    return PHAsset.fetchAssetsWithOptions(fetchOptions)
+}
 
 @OptIn(ExperimentalForeignApi::class)
-private suspend fun PHAsset.getAssetThumbnail(targetSize: CValue<CGSize>): UIImage? =
-    withContext(Dispatchers.Default) {
-        var image: UIImage? = null
+private fun PHAsset.loadThumbnail(): ByteArray? = requestJpeg(CGSizeMake(THUMBNAIL_SIZE, THUMBNAIL_SIZE))
+
+@OptIn(ExperimentalForeignApi::class)
+private fun PHAsset.loadOriginal(): ByteArray? = requestJpeg(CGSizeMake(pixelWidth.toDouble(), pixelHeight.toDouble()))
+
+@OptIn(ExperimentalForeignApi::class)
+private fun PHAsset.requestJpeg(targetSize: CValue<CGSize>): ByteArray? =
+    autoreleasepool {
+        var bytes: ByteArray? = null
         val options =
             PHImageRequestOptions().apply {
                 setSynchronous(true)
                 setNetworkAccessAllowed(true)
             }
         PHImageManager.defaultManager().requestImageForAsset(
-            this@getAssetThumbnail,
+            this,
             targetSize,
             PHImageContentModeAspectFill,
             options,
-        ) { uiImage, _ ->
-            image = uiImage
+        ) { image, _ ->
+            bytes = image?.toByteArray()
         }
-        image
+        bytes
     }
 
 @OptIn(ExperimentalForeignApi::class)
