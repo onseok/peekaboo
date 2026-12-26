@@ -74,9 +74,9 @@ actual fun rememberImagePickerLauncher(
                 val results = didFinishPicking as List<PHPickerResult>
 
                 val dispatchGroup = dispatch_group_create()
-                val imageData = mutableListOf<ByteArray>()
+                val images = arrayOfNulls<ByteArray>(results.size)
 
-                for (result in results) {
+                results.forEachIndexed { index, result ->
                     dispatch_group_enter(dispatchGroup)
                     result.itemProvider.loadDataRepresentationForTypeIdentifier(
                         typeIdentifier = "public.image",
@@ -92,19 +92,16 @@ actual fun rememberImagePickerLauncher(
                                         resizeOptions.compressionQuality,
                                         filterOptions,
                                     )
-                                val bytes = resizedImage?.toByteArray(resizeOptions.compressionQuality)
-                                if (bytes != null) {
-                                    imageData.add(bytes)
-                                }
-                                dispatch_group_leave(dispatchGroup)
+                                images[index] = resizedImage?.toByteArray(resizeOptions.compressionQuality)
                             }
+                            dispatch_group_leave(dispatchGroup)
                         }
                     }
                 }
 
                 dispatch_group_notify(dispatchGroup, platform.darwin.dispatch_get_main_queue()) {
                     scope.launch(Dispatchers.Main) {
-                        onResult(imageData)
+                        onResult(images.filterNotNull())
                     }
                 }
             }
