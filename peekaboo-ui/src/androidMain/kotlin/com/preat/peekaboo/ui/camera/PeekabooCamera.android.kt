@@ -33,7 +33,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -41,7 +44,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.google.accompanist.permissions.PermissionStatus
 import com.google.accompanist.permissions.rememberPermissionState
-import com.google.accompanist.permissions.shouldShowRationale
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 
@@ -105,8 +107,11 @@ actual fun PeekabooCamera(
     modifier: Modifier,
     permissionDeniedContent: @Composable () -> Unit,
 ) {
+    var isRequestAnswered by rememberSaveable { mutableStateOf(false) }
     val cameraPermissionState =
-        rememberPermissionState(permission = android.Manifest.permission.CAMERA)
+        rememberPermissionState(permission = android.Manifest.permission.CAMERA) {
+            isRequestAnswered = true
+        }
     when (cameraPermissionState.status) {
         PermissionStatus.Granted -> {
             CameraWithGrantedPermission(
@@ -115,13 +120,13 @@ actual fun PeekabooCamera(
             )
         }
         is PermissionStatus.Denied -> {
-            if (cameraPermissionState.status.shouldShowRationale) {
-                LaunchedEffect(Unit) {
-                    cameraPermissionState.launchPermissionRequest()
-                }
-            } else {
+            if (isRequestAnswered) {
                 Box(modifier = modifier) {
                     permissionDeniedContent()
+                }
+            } else {
+                LaunchedEffect(Unit) {
+                    cameraPermissionState.launchPermissionRequest()
                 }
             }
         }
