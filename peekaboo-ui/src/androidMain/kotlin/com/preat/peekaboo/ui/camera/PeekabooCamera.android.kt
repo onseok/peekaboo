@@ -22,6 +22,7 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCapture.OnImageCapturedCallback
+import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -226,6 +227,11 @@ class ImageCaptureCallback(
     override fun onCaptureSuccess(image: ImageProxy) {
         val imageBytes = image.toByteArray()
         onCapture(imageBytes)
+        stopCapturing()
+    }
+
+    override fun onError(exception: ImageCaptureException) {
+        onCapture(null)
         stopCapturing()
     }
 }
