@@ -40,8 +40,11 @@ import androidx.compose.material.ExperimentalMaterialApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -56,7 +59,6 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.google.accompanist.permissions.isGranted
 import com.google.accompanist.permissions.rememberPermissionState
-import com.google.accompanist.permissions.shouldShowRationale
 import com.preat.peekaboo.ui.gallery.model.PeekabooMediaImage
 import com.preat.peekaboo.ui.gallery.repository.PeekabooGalleryRepositoryImpl
 import com.preat.peekaboo.ui.gallery.viewmodel.PeekabooGalleryViewModel
@@ -83,15 +85,12 @@ actual fun PeekabooGallery(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
+    var isRequestAnswered by rememberSaveable { mutableStateOf(false) }
     val storagePermissionState =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            rememberPermissionState(
-                Manifest.permission.READ_MEDIA_IMAGES,
-            )
+            rememberPermissionState(Manifest.permission.READ_MEDIA_IMAGES) { isRequestAnswered = true }
         } else {
-            rememberPermissionState(
-                Manifest.permission.READ_EXTERNAL_STORAGE,
-            )
+            rememberPermissionState(Manifest.permission.READ_EXTERNAL_STORAGE) { isRequestAnswered = true }
         }
 
     val peekabooGalleryViewModel: PeekabooGalleryViewModel =
@@ -154,7 +153,7 @@ actual fun PeekabooGallery(
                 }
             }
         } else {
-            if (storagePermissionState.status.shouldShowRationale) {
+            if (isRequestAnswered) {
                 permissionDeniedContent()
             } else {
                 LaunchedEffect(Unit) {
