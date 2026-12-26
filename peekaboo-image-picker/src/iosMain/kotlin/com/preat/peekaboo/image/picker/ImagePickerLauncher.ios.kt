@@ -25,6 +25,7 @@ import kotlinx.cinterop.useContents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import platform.CoreGraphics.CGPointMake
 import platform.CoreGraphics.CGRectMake
 import platform.CoreGraphics.CGSize
 import platform.CoreGraphics.CGSizeMake
@@ -46,6 +47,7 @@ import platform.UIKit.UIGraphicsEndImageContext
 import platform.UIKit.UIGraphicsGetImageFromCurrentImageContext
 import platform.UIKit.UIImage
 import platform.UIKit.UIImageJPEGRepresentation
+import platform.UIKit.UIImageOrientation
 import platform.darwin.NSObject
 import platform.darwin.dispatch_group_create
 import platform.darwin.dispatch_group_enter
@@ -133,6 +135,17 @@ private fun UIImage.toByteArray(compressionQuality: Double): ByteArray {
 }
 
 @OptIn(ExperimentalForeignApi::class)
+private fun UIImage.fixImageOrientation(): UIImage {
+    if (this.imageOrientation == UIImageOrientation.UIImageOrientationUp) return this
+
+    UIGraphicsBeginImageContextWithOptions(size, false, scale)
+    drawAtPoint(CGPointMake(0.0, 0.0))
+    val fixedImage = UIGraphicsGetImageFromCurrentImageContext()
+    UIGraphicsEndImageContext()
+    return fixedImage ?: this
+}
+
+@OptIn(ExperimentalForeignApi::class)
 private fun UIImage.fitInto(
     maxWidth: Int,
     maxHeight: Int,
@@ -141,10 +154,11 @@ private fun UIImage.fitInto(
     compressionQuality: Double,
     filterOptions: FilterOptions,
 ): UIImage {
-    val imageData = this.toByteArray(compressionQuality)
+    val fixedImage = fixImageOrientation()
+    val imageData = fixedImage.toByteArray(compressionQuality)
     if (imageData.size > resizeThresholdBytes) {
-        val originalWidth = this.size.useContents { width }
-        val originalHeight = this.size.useContents { height }
+        val originalWidth = fixedImage.size.useContents { width }
+        val originalHeight = fixedImage.size.useContents { height }
         val originalRatio = originalWidth / originalHeight
 
         val targetRatio = maxWidth.toDouble() / maxHeight.toDouble()
@@ -159,17 +173,18 @@ private fun UIImage.fitInto(
         val newHeight = originalHeight * scale
 
         val targetSize = CGSizeMake(newWidth, newHeight)
-        val resizedImage = this.resize(targetSize)
+        val resizedImage = fixedImage.resize(targetSize)
 
         return applyFilterToUIImage(resizedImage, filterOptions)
     } else {
-        return applyFilterToUIImage(this, filterOptions)
+        return applyFilterToUIImage(fixedImage, filterOptions)
     }
 }
 
 @OptIn(ExperimentalForeignApi::class)
 private fun UIImage.resize(targetSize: CValue<CGSize>): UIImage {
-    UIGraphicsBeginImageContextWithOptions(targetSize, false, 0.0)
+    // ResizeOptions is in pixels; a scale of 0.0 would multiply it by the screen scale.
+    UIGraphicsBeginImageContextWithOptions(targetSize, false, 1.0)
     this.drawInRect(
         CGRectMake(
             0.0,
