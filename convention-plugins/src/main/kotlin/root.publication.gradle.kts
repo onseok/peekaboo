@@ -19,7 +19,8 @@ plugins {
 
 allprojects {
     group = "io.github.onseok"
-    version = "0.5.2"
+    // The Publish workflow sets RELEASE_VERSION from the latest tag.
+    version = System.getenv("RELEASE_VERSION") ?: "0.0.0-SNAPSHOT"
 }
 
 nexusPublishing {
